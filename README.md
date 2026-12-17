@@ -12,7 +12,7 @@ Backend API for **Workibe** — a professional networking and real-world meetup 
 - JWT Authentication
 - Nodemailer (Email OTP)
 - Firebase Cloud Messaging
-- Firebase Firestore (Chat)
+- MongoDB-backed direct messages between accepted connections
 
 ---
 
@@ -76,7 +76,12 @@ MONGO_URI=
 
 JWT_SECRET=
 
-JWT_REFRESH_SECRET=
+JWT_ACCESS_EXPIRY=15m
+JWT_REFRESH_DAYS=30
+
+OTP_TTL_MINUTES=10
+OTP_RESEND_SECONDS=60
+OTP_MAX_ATTEMPTS=5
 
 EMAIL=
 
@@ -87,7 +92,11 @@ FIREBASE_PROJECT_ID=
 FIREBASE_CLIENT_EMAIL=
 
 FIREBASE_PRIVATE_KEY=
+
+MODERATOR_EMAILS=moderator@example.com
 ```
+
+Set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` to enable Firebase Cloud Messaging. Keep all secrets in the deployment environment; never commit a populated `.env` file. For local OTP tests, the fixed test code is disabled by default and must only be enabled outside production with `DEV_FIXED_OTP=true`.
 
 ---
 
@@ -118,6 +127,11 @@ http://localhost:5000/api
 ## 📌 Features
 
 - Email OTP Authentication
+- Short-lived access JWTs and rotating, hashed refresh tokens
+- Privacy-aware discovery, blocking, and reporting with moderator review endpoints
+- Activity join requests, host decisions, editing, and cancellation
+- Direct messages restricted to accepted, unblocked connections
+- In-app notifications with optional Firebase Cloud Messaging delivery
 - JWT Authentication
 - User Profile
 - Nearby User Discovery
