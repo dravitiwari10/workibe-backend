@@ -3,90 +3,113 @@ const Otp = require("../models/otp");
 const User = require("../models/user");
 const { sendOtpEmail } = require("../utils/email");
 
+const OTP_TTL_MS = Number(process.env.OTP_TTL_MINUTES || 10) * 60 * 1000;
+const OTP_RESEND_SECONDS = Number(process.env.OTP_RESEND_SECONDS || 60);
+const OTP_MAX_ATTEMPTS = Number(process.env.OTP_MAX_ATTEMPTS || 5);
+const useFixedOtp = process.env.NODE_ENV !== "production" && process.env.DEV_FIXED_OTP === "true";
 
-const USE_FIXED_OTP = process.env.DEV_FIXED_OTP === "true";
-const FIXED_OTP_CODE = "123123";
-
-const generateOtpCode = () => {
-  if (USE_FIXED_OTP) {
-    console.warn("[otpService] DEV_FIXED_OTP is enabled — using fixed test OTP. Do NOT use in production.");
-    return FIXED_OTP_CODE;
-  }
-  return crypto.randomInt(100000, 999999).toString();
+const digest = (code) => crypto.createHash("sha256").update(code).digest("hex");
+const sameDigest = (left, right) => {
+  const a = Buffer.from(left || "", "hex");
+  const b = Buffer.from(right || "", "hex");
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
 };
+
+const generateOtpCode = () =>
+  useFixedOtp ? "123123" : crypto.randomInt(100000, 1000000).toString();
+
 const sendOtp = async (email, purpose = "verify_email") => {
-  const user = await User.findOne({ email });
-  if (!user) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  if (!normalizedEmail) {
+    const error = new Error("Email is required");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const user = await User.findOne({ email: normalizedEmail });
+  if (!user || user.Status === "deleted" || (purpose === "login" && !user.isVerified)) {
+    // Use the same response for known and unknown emails on login/reset flows.
+    if (purpose === "login" || purpose === "reset_password") return { email: normalizedEmail };
     const error = new Error("No account found for this email");
     error.statusCode = 404;
     throw error;
   }
- 
-  await Otp.updateMany({ email, purpose, status: "pending" }, { status: "expired" });
- 
-  const code = generateOtpCode();
-  await Otp.create({ email, otp: code, purpose, status: "pending" });
- 
-  // Skip the actual email send while using a fixed test OTP, so
-  // testing isn't blocked by the domain-verification issue either.
-  if (USE_FIXED_OTP) {
-    console.log(`[otpService] Skipping real email send (DEV_FIXED_OTP mode). OTP for ${email}: ${code}`);
-  } else {
-    await sendOtpEmail(email, code, purpose, user.name);
+
+  const recent = await Otp.findOne({
+    email: normalizedEmail,
+    purpose,
+    createdAt: { $gt: new Date(Date.now() - OTP_RESEND_SECONDS * 1000) },
+  }).sort({ createdAt: -1 });
+  if (recent) {
+    const error = new Error(`Please wait ${OTP_RESEND_SECONDS} seconds before requesting another code`);
+    error.statusCode = 429;
+    throw error;
   }
- 
-  return {
-    email,
-  };
-};
 
-// const verifyOtp = async (email, code, purpose = "verify_email") => {
-//   const record = await Otp.findOne({ email, otp: code, purpose, status: "pending" }).sort({
-//     createdAt: -1,
-//   });
-//   console.log("Looking for:", { email, code, purpose });
-// const allForEmail = await Otp.find({ email }).sort({ createdAt: -1 });
-// console.log("All OTP records for this email:", allForEmail);
-const verifyOtp = async (email, code, purpose = "verify_email") => {
-  console.log("Inside verifyOtp");
-  console.log("----------------");
-  console.log("Email :", email);
-  console.log("Code  :", code);
-  console.log("Purpose:", purpose);
-  const all = await Otp.find({ email }).sort({ createdAt: -1 });
-
-console.log("All OTPs");
-  console.table(
-    all.map(o => ({
-      otp: o.otp,
-      purpose: o.purpose,
-      status: o.status,
-    }))
+  await Otp.updateMany(
+    { email: normalizedEmail, purpose, status: "pending" },
+    { status: "expired" }
   );
-  
-  const record = await Otp.findOne({
-    email,
-    otp: code,
+
+  const code = generateOtpCode();
+  await Otp.create({
+    email: normalizedEmail,
+    otpHash: digest(code),
     purpose,
     status: "pending",
+    expiresAt: new Date(Date.now() + OTP_TTL_MS),
   });
 
-  console.log("Found record:", record);
-  if (!record) {
+  if (useFixedOtp) {
+    // Test codes are never logged; use the test mailbox or email transport.
+    await sendOtpEmail(normalizedEmail, code, purpose, user.name);
+  } else {
+    await sendOtpEmail(normalizedEmail, code, purpose, user.name);
+  }
+
+  return { email: normalizedEmail, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) };
+};
+
+const verifyOtp = async (email, code, purpose = "verify_email") => {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const normalizedCode = String(code || "").trim();
+  if (!/^\d{6}$/.test(normalizedCode)) {
     const error = new Error("Invalid or expired OTP");
     error.statusCode = 400;
+    throw error;
+  }
+
+  const record = await Otp.findOne({
+    email: normalizedEmail,
+    purpose,
+    status: "pending",
+  }).sort({ createdAt: -1 }).select("+otpHash");
+
+  if (!record || record.expiresAt <= new Date()) {
+    if (record) {
+      record.status = "expired";
+      await record.save();
+    }
+    const error = new Error("Invalid or expired OTP");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (!sameDigest(record.otpHash, digest(normalizedCode))) {
+    record.attempts += 1;
+    if (record.attempts >= OTP_MAX_ATTEMPTS) record.status = "locked";
+    await record.save();
+    const error = new Error(record.status === "locked" ? "Too many attempts. Request a new code" : "Invalid or expired OTP");
+    error.statusCode = record.status === "locked" ? 429 : 400;
     throw error;
   }
 
   record.status = "verified";
   await record.save();
 
-  let user;
-  if (purpose === "verify_email") {
-    user = await User.findOneAndUpdate({ email }, { isVerified: true }, { new: true });
-  } else {
-    user = await User.findOne({ email });
-  }
+  const user = purpose === "verify_email"
+    ? await User.findOneAndUpdate({ email: normalizedEmail }, { isVerified: true }, { new: true })
+    : await User.findOne({ email: normalizedEmail });
 
   return { user };
 };

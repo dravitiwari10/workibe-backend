@@ -33,9 +33,11 @@ const getProfile = async (req, res) => {
  */
 const updateProfile = async (req, res) => {
   try {
+    const fields = ["name", "contact", "profession", "company", "experience", "city", "bio", "hobbies", "photoUrl", "privacyLevel"];
+    const profile = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => fields.includes(key)));
     const updatedUser = await User.findByIdAndUpdate(
       req.user.id,
-      req.body,
+      {$set: profile},
       {
         new: true,
         runValidators: true,
@@ -48,7 +50,7 @@ const updateProfile = async (req, res) => {
       data: updatedUser,
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.name === "ValidationError" ? 400 : 500).json({
       success: false,
       message: error.message,
     });
@@ -75,11 +77,22 @@ const getUserById = async (req, res) => {
 
 const getAllUsers = async (req, res) => {
   try {
-    const radiusKm = req.query.radius ? parseFloat(req.query.radius) : null;
+    const radiusKm = req.query.radius ? Number(req.query.radius) : null;
+    if (radiusKm !== null && (!Number.isFinite(radiusKm) || radiusKm <= 0 || radiusKm > 500)) {
+      return res.status(400).json({success: false, message: "radius must be between 0 and 500 km"});
+    }
     const currentUser = await User.findById(req.user.id).select("location");
     const currentUserCoords = currentUser?.location?.coordinates || [0, 0];
 
-    const users = await userService.getAllUsers(req.user.id, currentUserCoords, radiusKm);
+    const filters = {
+      search: req.query.search,
+      profession: req.query.profession,
+      city: req.query.city,
+      interest: req.query.interest,
+      experienceMin: req.query.experienceMin,
+      experienceMax: req.query.experienceMax,
+    };
+    const users = await userService.getAllUsers(req.user.id, currentUserCoords, radiusKm, filters);
 
     res.status(200).json({
       success: true,
@@ -91,6 +104,33 @@ const getAllUsers = async (req, res) => {
       success: false,
       message: err.message || "Something went wrong",
     });
+  }
+};
+
+const listBlockedUsers = async (req, res) => {
+  try {
+    const blockedUsers = await userService.listBlockedUsers(req.user.id);
+    res.status(200).json({success: true, data: blockedUsers});
+  } catch (err) {
+    res.status(500).json({success: false, message: "Could not load blocked profiles"});
+  }
+};
+
+const blockUser = async (req, res) => {
+  try {
+    const result = await userService.blockUser(req.user.id, req.params.id);
+    res.status(201).json({success: true, message: "Profile blocked", data: result});
+  } catch (err) {
+    res.status(err.statusCode || 500).json({success: false, message: err.message || "Could not block profile"});
+  }
+};
+
+const unblockUser = async (req, res) => {
+  try {
+    const result = await userService.unblockUser(req.user.id, req.params.id);
+    res.status(200).json({success: true, ...result});
+  } catch (err) {
+    res.status(500).json({success: false, message: "Could not unblock profile"});
   }
 };
 
@@ -118,4 +158,7 @@ module.exports = {
   getUserById,
   getAllUsers,
   updateLocation,
+  listBlockedUsers,
+  blockUser,
+  unblockUser,
 };

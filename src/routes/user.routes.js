@@ -12,14 +12,11 @@ const userController = require('../controllers/user.controller');
  */
 userRouter.get("/me", protect, userController.getProfile);
 userRouter.put("/me", protect, userController.updateProfile);
+userRouter.get("/blocked", protect, userController.listBlockedUsers);
 userRouter.get("/", protect,  userController.getAllUsers);
 userRouter.patch("/location", protect, userController.updateLocation);
-/**
- * @route PUT /api/users/me
- * @description Update logged-in user's profile
- * @access Private
- */
-userRouter.put("/me",  userController.updateProfile);
+userRouter.post("/:id/block", protect, userController.blockUser);
+userRouter.delete("/:id/block", protect, userController.unblockUser);
 
 /**
  * @route GET /api/users/:id

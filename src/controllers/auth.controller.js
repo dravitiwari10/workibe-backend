@@ -47,16 +47,24 @@ const verifyRegistration = async (req, res) => {
   }
 };
 
-// POST /auth/login  { email, password }
+const resendVerification = async (req, res) => {
+  try {
+    const result = await authService.resendVerificationCode(req.body.email);
+    res.status(200).json({ success: true, message: result.message });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message || "Something went wrong" });
+  }
+};
+
+// POST /auth/login  { email }
 const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
-
-    const result = await authService.login(email, password);
+    const { email } = req.body;
+    const result = await authService.requestLoginCode(email);
 
     res.status(200).json({
       success: true,
-      message: "Login successful.",
+      message: result.message,
       data: result,
     });
   } catch (err) {
@@ -64,6 +72,24 @@ const login = async (req, res) => {
       success: false,
       message: err.message || "Something went wrong",
     });
+  }
+};
+
+const verifyLogin = async (req, res) => {
+  try {
+    const result = await authService.verifyLoginCode(req.body.email, req.body.otp);
+    res.status(200).json({ success: true, message: "Login successful.", data: result });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message || "Something went wrong" });
+  }
+};
+
+const refresh = async (req, res) => {
+  try {
+    const result = await authService.refreshSession(req.body.refreshToken);
+    res.status(200).json({ success: true, message: "Session refreshed.", data: result });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message || "Something went wrong" });
   }
 };
 
@@ -102,7 +128,6 @@ const resetPassword = async (req, res) => {
 
 //POST /auth/change-password {currentPassword,newPassword}
 const changePassword = async(req,res) => {
-   console.log("BODY RECEIVED:", req.body);
 try{
   const{currentPassword,newPassword} = req.body;
   
@@ -116,7 +141,10 @@ try{
 module.exports = {
   register,
   verifyRegistration,
+  resendVerification,
   login,
+  verifyLogin,
+  refresh,
   logout,
   forgotPassword,
   resetPassword,

@@ -53,10 +53,12 @@ const activitySchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    joinApproval: { type: String, enum: ["manual", "auto"], default: "manual" },
     participants: [
       {
         user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         joinedAt: { type: Date, default: Date.now },
+        status: { type: String, enum: ["requested", "approved", "declined"], default: "requested" },
       },
     ],
     status: {

@@ -1,4 +1,5 @@
 const Connection = require("../models/connection");
+const Block = require("../models/block");
 
 /**
  * Send a connection request
@@ -7,6 +8,16 @@ const sendRequest = async (requesterId, recipientId) => {
   if (requesterId.toString() === recipientId.toString()) {
     const error = new Error("You cannot connect with yourself");
     error.statusCode = 400;
+    throw error;
+  }
+
+  const blocked = await Block.exists({$or: [
+    {blocker: requesterId, blocked: recipientId},
+    {blocker: recipientId, blocked: requesterId},
+  ]});
+  if (blocked) {
+    const error = new Error("You cannot connect with this member");
+    error.statusCode = 403;
     throw error;
   }
 
@@ -50,6 +61,16 @@ const respondToRequest = async (connectionId, recipientId, action) => {
     throw error;
   }
 
+  const blocked = await Block.exists({$or: [
+    {blocker: connection.requester, blocked: connection.recipient},
+    {blocker: connection.recipient, blocked: connection.requester},
+  ]});
+  if (blocked) {
+    const error = new Error("This request is no longer available");
+    error.statusCode = 403;
+    throw error;
+  }
+
   if (connection.status !== "pending") {
     const error = new Error(`Request already ${connection.status}`);
     error.statusCode = 409;
@@ -74,7 +95,12 @@ const listConnections = async (userId) => {
     .populate("recipient", "name profession city");
 
   // Return the "other person" in each connection, not the raw pair
-  return connections.map((c) => {
+  const blocked = await Block.find({$or: [{blocker: userId}, {blocked: userId}]}).lean();
+  const excluded = new Set(blocked.map((b) => b.blocker.toString() === userId.toString() ? b.blocked.toString() : b.blocker.toString()));
+  return connections.filter((c) => {
+    const other = c.requester._id.toString() === userId.toString() ? c.recipient._id.toString() : c.requester._id.toString();
+    return !excluded.has(other);
+  }).map((c) => {
     const isRequester = c.requester._id.toString() === userId.toString();
     return {
       connectionId: c._id,
@@ -93,7 +119,9 @@ const listPendingRequests = async (userId) => {
     status: "pending",
   }).populate("requester", "name profession city");
 
-  return requests;
+  const blockedIds = await Block.find({$or: [{blocker: userId}, {blocked: userId}]}).lean();
+  const excluded = new Set(blockedIds.map((b) => b.blocker.toString() === userId.toString() ? b.blocked.toString() : b.blocker.toString()));
+  return requests.filter((request) => !excluded.has(request.requester._id.toString()));
 };
 
 const cancelConnectionRequest = async (connectionId, currentUserId) => {

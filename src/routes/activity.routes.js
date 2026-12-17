@@ -27,6 +27,10 @@ activityRouter.get("/categories", protect, activityController.listCategories);
  * @route GET /api/activities/:id
  */
 activityRouter.get("/:id", protect, activityController.getActivityById);
+activityRouter.put("/:id", protect, activityController.updateActivity);
+activityRouter.patch("/:id/cancel", protect, activityController.cancelActivity);
+activityRouter.patch("/:id/join-requests/:userId/approve", protect, (req, res, next) => { req.params.action = "approve"; next(); }, activityController.respondToJoinRequest);
+activityRouter.patch("/:id/join-requests/:userId/decline", protect, (req, res, next) => { req.params.action = "decline"; next(); }, activityController.respondToJoinRequest);
 
 /**
  * @route POST /api/activities/:id/join

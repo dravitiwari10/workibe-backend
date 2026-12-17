@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { register, verifyRegistration, login,  forgotPassword, resetPassword,logout,changePassword } = require("../controllers/auth.controller");
+const { register, verifyRegistration, resendVerification, login, verifyLogin, refresh, forgotPassword, resetPassword,logout,changePassword } = require("../controllers/auth.controller");
 const { protect } = require("../middleware/authMiddleware");
 
 /**
@@ -17,13 +17,21 @@ router.post("/register", register);
  @body    { email, otp }*/ 
 router.post("/verify-email", verifyRegistration);
 
+router.post("/resend-verification", resendVerification);
+
 /**
 @route   POST /auth/login
-@desc    Authenticate a user and issue access + refresh tokens
+@desc    Send a sign-in OTP to an existing account
 @access  Public
-@body    { email, password }
+@body    { email }
  */
 router.post("/login", login);
+
+/** @route POST /auth/verify-login-otp @body { email, otp } */
+router.post("/verify-login-otp", verifyLogin);
+
+/** @route POST /auth/refresh @body { refreshToken } */
+router.post("/refresh", refresh);
 
 /**
 @route   POST /auth/forgot-password

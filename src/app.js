@@ -8,6 +8,10 @@ const activityRouter = require("./routes/activity.routes");
 const connectionRouter = require("./routes/connection.routes");
 const reviewRouter = require("./routes/review.routes");
 const placeRouter = require("./routes/place.routes");
+const reportRouter = require("./routes/report.routes");
+const moderationRouter = require("./routes/moderation.routes");
+const notificationRouter = require("./routes/notification.routes");
+const messageRouter = require("./routes/message.routes");
 
 const routes = require("./routes");
 
@@ -27,6 +31,10 @@ app.use("/api/activities", activityRouter);
 app.use("/api/connections", connectionRouter);
 app.use("/api/reviews", reviewRouter);
 app.use("/api/places", placeRouter);
+app.use("/api/reports", reportRouter);
+app.use("/api/moderation", moderationRouter);
+app.use("/api/notifications", notificationRouter);
+app.use("/api/messages", messageRouter);
 const uploadRouter = require("./routes/upload.routes");
 app.use("/api/uploads", uploadRouter);
 app.use((err, req, res, next) => {

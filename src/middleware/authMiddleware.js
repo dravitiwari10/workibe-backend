@@ -13,15 +13,18 @@ const protect = async (req, res, next) => {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(payload.id);
+    if (payload.type !== "access" || !payload.sessionVersion) {
+      return res.status(401).json({ message: "Invalid or expired access token" });
+    }
+
+    const user = await User.findById(payload.id).select("+sessionVersion");
 
     if (!user || user.Status === "deleted") {
       return res.status(401).json({ message: "Account not found or deleted" });
     }
 
-    // guards against a token that's technically valid but was invalidated by logout/reset
-    if (user.refreshToken !== token) {
-      return res.status(401).json({ message: "Session expired, please log in again" });
+    if (user.sessionVersion !== payload.sessionVersion) {
+      return res.status(401).json({ message: "Session expired, please sign in again" });
     }
 
     req.user = { id: user._id.toString(), email: user.email };

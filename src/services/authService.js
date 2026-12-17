@@ -1,219 +1,206 @@
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const User = require("../models/user");
 const otpService = require("./otpService");
 
-const generateRefreshToken = (userId) => {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRY || "30d",
-  });
+const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
+const publicUser = (user) => {
+  if (!user) return null;
+  const value = user.toObject ? user.toObject() : { ...user };
+  delete value.password;
+  delete value.refreshToken;
+  delete value.refreshTokenHash;
+  delete value.refreshTokenExpiresAt;
+  delete value.sessionVersion;
+  delete value.fcmTokens;
+  delete value.__v;
+  return value;
 };
 
-/**
- * Register a new account: hashes password, stores user (unverified),
- * then sends an email-verification OTP.
- */
+const requireJwtSecret = () => {
+  if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is not configured");
+  return process.env.JWT_SECRET;
+};
+
+const createSession = async (user) => {
+  const secret = requireJwtSecret();
+  const sessionUser = await User.findById(user._id).select("+sessionVersion");
+  if (!sessionUser || sessionUser.Status === "deleted") {
+    const error = new Error("Account not found");
+    error.statusCode = 401;
+    throw error;
+  }
+  sessionUser.sessionVersion = (sessionUser.sessionVersion || 0) + 1;
+  const accessToken = jwt.sign(
+    { id: sessionUser._id.toString(), sessionVersion: sessionUser.sessionVersion, type: "access" },
+    secret,
+    { expiresIn: process.env.JWT_ACCESS_EXPIRY || "15m" }
+  );
+  const refreshToken = crypto.randomBytes(48).toString("base64url");
+  const refreshExpiresAt = new Date(Date.now() + Number(process.env.JWT_REFRESH_DAYS || 30) * 86400000);
+  sessionUser.refreshTokenHash = sha256(refreshToken);
+  sessionUser.refreshTokenExpiresAt = refreshExpiresAt;
+  await sessionUser.save();
+  return {
+    user: publicUser(sessionUser),
+    accessToken,
+    refreshToken,
+    accessTokenExpiresIn: process.env.JWT_ACCESS_EXPIRY || "15m",
+    refreshTokenExpiresAt: refreshExpiresAt,
+  };
+};
+
 const register = async (details) => {
-  const {
-    email,
-    password,
-    name,
-    contact,
-    profession,
-    company,
-    experience,
-    city,
-    bio,
-    latitude,
-    longitude,
-    hobbies,
-  } = details;
+  const email = String(details.email || "").trim().toLowerCase();
+  if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+    const error = new Error("A valid email is required");
+    error.statusCode = 400;
+    throw error;
+  }
 
   const existing = await User.findOne({ email });
-
-  if (existing && existing.isVerified) {
+  if (existing?.isVerified) {
     const error = new Error("Email already registered");
     error.statusCode = 409;
     throw error;
   }
 
-  const passwordHash = await bcrypt.hash(password, 10);
-
   const userData = {
-    password: passwordHash,
-    name,
-    contact,
-    profession,
-    company,
-    experience: Number(experience),
-    city,
-    bio,
-
-    hobbies: hobbies || [],
-
+    name: details.name || details.fullName || "",
+    contact: details.contact || "",
+    profession: details.profession || "",
+    company: details.company || "",
+    experience: Number(details.experience) || 0,
+    city: details.city || "",
+    bio: details.bio || "",
+    hobbies: Array.isArray(details.hobbies) ? details.hobbies : [],
     location: {
       type: "Point",
-      coordinates: [
-        Number(longitude),
-        Number(latitude),
-      ],
+      coordinates: [Number(details.longitude) || 0, Number(details.latitude) || 0],
     },
   };
 
-  let user;
-
-  if (existing) {
-    Object.assign(existing, userData);
-    user = await existing.save();
-  } else {
-    user = await User.create({
-      email,
-      ...userData,
-    });
-  }
-
-   otpService.sendOtp(email, "verify_email").catch(err => {
-  console.error("Failed to send OTP email:", err.message);
-});
-
-  return {
-    userId: user._id,
-    email: user.email,
-    isVerified: user.isVerified,
-  };
-};
-
-/**
- * Verify the signup OTP to activate the account.
- */
-// const verifyRegistration = async (email, otp) => {
-//   const { user } = await otpService.verifyOtp(email, otp, "verify_email");
-//   console.log("verifyRegistration called");
-//   console.log({ email, otp });
-//   console.log("verifyOtp returned");
-
-//   return { user };
-
-// };
-const verifyRegistration = async (email, otp) => {
-  const result = await otpService.verifyOtp(
-    email,
-    otp,
-    "verify_email"
-  );
-
-  return result;
-};
-
-/**
- * Login with email + password. Requires a verified account.
- * Issues a single refresh token used for all authenticated requests.
- */
-const login = async (email, password) => {
-  const user = await User.findOne({ email }).select("+password");
-  if (!user) {
-    const error = new Error("Invalid email or password");
-    error.statusCode = 401;
-    throw error;
-  }
-
-  if (!user.isVerified) {
-  const error = new Error("Please verify your email before logging in");
-  error.statusCode = 403;
-  error.code = "EMAIL_NOT_VERIFIED";
-  error.email = user.email;
-  throw error;
-}
-
-  if (user.Status === "deleted") {
-    const error = new Error("This account has been deleted");
-    error.statusCode = 401;
-    throw error;
-  }
-
-  const isMatch = await bcrypt.compare(password, user.password);
-  if (!isMatch) {
-    const error = new Error("Invalid email or password");
-    error.statusCode = 401;
-    throw error;
-  }
-
-  const refreshToken = generateRefreshToken(user._id);
-
-  user.refreshToken = refreshToken;
-  user.Status = "active";
+  const user = existing
+    ? Object.assign(existing, userData)
+    : new User({ email, ...userData });
   await user.save();
-
-  user.password = undefined;
-
-  return { user, refreshToken };
+  await otpService.sendOtp(email, "verify_email");
+  return { user: publicUser(user), email, isVerified: false };
 };
 
-/**
- * Step 1 of forgot-password: send a reset OTP to the user's email.
- */
-const forgotPassword = async (email) => {
-  await otpService.sendOtp(email, "reset_password");
-  return { message: "Password reset OTP sent to email" };
-};
-
-/**
- * Step 2 of forgot-password: verify the reset OTP and set a new password.
- */
-const resetPassword = async (email, otp, newPassword) => {
-  const { user } = await otpService.verifyOtp(email, otp, "reset_password");
-
-  if (!user) {
-    const error = new Error("User not found");
+const verifyRegistration = async (email, otp) => {
+  const { user } = await otpService.verifyOtp(email, otp, "verify_email");
+  if (!user || user.Status === "deleted") {
+    const error = new Error("Account not found");
     error.statusCode = 404;
     throw error;
   }
+  return createSession(user);
+};
 
-  user.password = await bcrypt.hash(newPassword, 10);
-  user.refreshToken = ""; // force re-login on all devices after password reset
-  await user.save();
+const resendVerificationCode = async (email) => {
+  await otpService.sendOtp(email, "verify_email");
+  return { message: "Verification code sent" };
+};
 
-  return { message: "Password reset successful. Please log in with your new password." };
+const requestLoginCode = async (email) => {
+  await otpService.sendOtp(email, "login");
+  // Keep the response identical for unknown and known addresses.
+  return { message: "If the account can sign in, a verification code has been sent" };
+};
+
+const verifyLoginCode = async (email, otp) => {
+  const { user } = await otpService.verifyOtp(email, otp, "login");
+  if (!user || !user.isVerified || user.Status === "deleted") {
+    const error = new Error("Invalid or expired OTP");
+    error.statusCode = 401;
+    throw error;
+  }
+  return createSession(user);
+};
+
+const refreshSession = async (refreshToken) => {
+  if (typeof refreshToken !== "string" || refreshToken.length < 40) {
+    const error = new Error("Invalid or expired refresh token");
+    error.statusCode = 401;
+    throw error;
+  }
+  const user = await User.findOne({ refreshTokenHash: sha256(refreshToken) })
+    .select("+refreshTokenHash +refreshTokenExpiresAt +sessionVersion");
+  if (!user || user.Status === "deleted" || !user.refreshTokenExpiresAt || user.refreshTokenExpiresAt <= new Date()) {
+    const error = new Error("Invalid or expired refresh token");
+    error.statusCode = 401;
+    throw error;
+  }
+  return createSession(user);
 };
 
 const logout = async (userId) => {
-  await User.findByIdAndUpdate(userId, { refreshToken: "" });
+  await User.findByIdAndUpdate(userId, {
+    $unset: { refreshTokenHash: 1, refreshTokenExpiresAt: 1 },
+    $inc: { sessionVersion: 1 },
+  });
   return { message: "Logged out" };
 };
 
-const changePassword = async (userId, currentPassword, newPassword) => {
-  if (!currentPassword || !newPassword) {
-    const error = new Error("Both currentPassword and newPassword are required");
-    error.statusCode = 400;
-    throw error;
-  }
+const forgotPassword = async (email) => {
+  await otpService.sendOtp(email, "reset_password");
+  return { message: "If the account exists, a reset code has been sent" };
+};
 
-  const user = await User.findById(userId).select("+password");
+const resetPassword = async (email, otp, newPassword) => {
+  const { user } = await otpService.verifyOtp(email, otp, "reset_password");
   if (!user) {
     const error = new Error("User not found");
     error.statusCode = 404;
     throw error;
   }
+  user.password = await bcrypt.hash(newPassword, 10);
+  user.refreshTokenHash = "";
+  user.refreshTokenExpiresAt = null;
+  user.sessionVersion = (user.sessionVersion || 0) + 1;
+  await user.save();
+  return { message: "Password reset successfully" };
+};
 
-  const isMatch = await bcrypt.compare(currentPassword, user.password);
-  if (!isMatch) {
+// Kept for existing accounts and older clients during migration. The MVP
+// mobile client uses email OTP and does not expose password sign-in.
+const login = async (email, password) => {
+  const user = await User.findOne({ email: String(email || "").trim().toLowerCase() }).select("+password");
+  if (!user || !user.password || !user.isVerified || user.Status === "deleted" || !(await bcrypt.compare(password || "", user.password))) {
+    const error = new Error("Invalid email or password");
+    error.statusCode = 401;
+    throw error;
+  }
+  return createSession(user);
+};
+
+const changePassword = async (userId, currentPassword, newPassword) => {
+  const user = await User.findById(userId).select("+password");
+  if (!user?.password || !(await bcrypt.compare(currentPassword || "", user.password))) {
     const error = new Error("Current password is incorrect");
     error.statusCode = 401;
     throw error;
   }
-
   user.password = await bcrypt.hash(newPassword, 10);
+  user.sessionVersion = (user.sessionVersion || 0) + 1;
+  user.refreshTokenHash = "";
+  user.refreshTokenExpiresAt = null;
   await user.save();
-
-  return { message: "Password changed successfully" };
+  return { message: "Password changed successfully. Please sign in again." };
 };
 
 module.exports = {
   register,
   verifyRegistration,
+  resendVerificationCode,
+  requestLoginCode,
+  verifyLoginCode,
+  refreshSession,
   login,
+  logout,
   forgotPassword,
   resetPassword,
-  logout,
   changePassword,
 };

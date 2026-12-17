@@ -2,12 +2,38 @@ const mongoose = require("mongoose");
 const User = require("../models/user");
 const Connection = require("../models/connection");
 const Activity = require("../models/activity");
+const Block = require("../models/block");
 
 /**
  * Get all registered users
  */
-const getAllUsers = async (currentUserId, currentUserCoords, radiusKm) => {
+const getAllUsers = async (currentUserId, currentUserCoords, radiusKm, filters = {}) => {
   const currentUserObjectId = new mongoose.Types.ObjectId(currentUserId);
+  const blocks = await Block.find({
+    $or: [{ blocker: currentUserObjectId }, { blocked: currentUserObjectId }],
+  }).lean();
+  const excludedIds = blocks.map((block) =>
+    block.blocker.toString() === currentUserId ? block.blocked : block.blocker
+  );
+  const profileQuery = {
+    Status: "active",
+    isVerified: true,
+    privacyLevel: { $ne: "hidden" },
+    _id: { $nin: [currentUserObjectId, ...excludedIds] },
+  };
+  const escaped = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (filters.profession) profileQuery.profession = { $regex: escaped(filters.profession), $options: "i" };
+  if (filters.search) {
+    const search = new RegExp(escaped(filters.search), "i");
+    profileQuery.$or = [{name: search}, {profession: search}, {company: search}];
+  }
+  if (filters.city) profileQuery.city = { $regex: escaped(filters.city), $options: "i" };
+  if (filters.interest) {
+    const interests = String(filters.interest).split(",").map((value) => value.trim()).filter(Boolean);
+    if (interests.length) profileQuery["hobbies.name"] = { $in: interests.map((value) => new RegExp(escaped(value), "i")) };
+  }
+  if (Number.isFinite(Number(filters.experienceMin))) profileQuery.experience = { ...(profileQuery.experience || {}), $gte: Number(filters.experienceMin) };
+  if (Number.isFinite(Number(filters.experienceMax))) profileQuery.experience = { ...(profileQuery.experience || {}), $lte: Number(filters.experienceMax) };
 
   const hasValidOrigin =
     Array.isArray(currentUserCoords) &&
@@ -63,7 +89,27 @@ const getAllUsers = async (currentUserId, currentUserCoords, radiusKm) => {
         userObj.connectionId = conn._id;
       }
 
-      return userObj;
+      const exactDistance = Number.isFinite(userObj.distanceInKm) ? userObj.distanceInKm : null;
+      const distanceInKm = exactDistance === null || userObj.privacyLevel === "exact"
+        ? exactDistance
+        : Math.max(5, Math.round(exactDistance / 5) * 5);
+      return {
+        _id: userObj._id,
+        name: userObj.name,
+        profession: userObj.profession,
+        company: userObj.company,
+        experience: userObj.experience,
+        city: userObj.city,
+        bio: userObj.bio,
+        hobbies: userObj.hobbies || [],
+        photoUrl: userObj.photoUrl,
+        privacyLevel: userObj.privacyLevel || "approximate",
+        isVerified: userObj.isVerified,
+        createdAt: userObj.createdAt,
+        distanceInKm,
+        connectionStatus: userObj.connectionStatus,
+        connectionId: userObj.connectionId,
+      };
     });
   };
 
@@ -72,8 +118,8 @@ const getAllUsers = async (currentUserId, currentUserCoords, radiusKm) => {
   // ----------------------------------------------------
   if (!hasValidOrigin) {
     const users = await User.find(
-      { Status: { $ne: "deleted" }, _id: { $ne: currentUserObjectId } },
-      { password: 0, refreshToken: 0, __v: 0 }
+      profileQuery,
+      { name: 1, profession: 1, company: 1, experience: 1, city: 1, bio: 1, hobbies: 1, photoUrl: 1, privacyLevel: 1, isVerified: 1, createdAt: 1 }
     ).sort({ createdAt: -1 });
 
     return attachConnectionStatus(users);
@@ -88,10 +134,7 @@ const getAllUsers = async (currentUserId, currentUserCoords, radiusKm) => {
         near: { type: "Point", coordinates: currentUserCoords },
         distanceField: "distanceInMeters",
         spherical: true,
-        query: {
-          Status: { $ne: "deleted" },
-          _id: { $ne: currentUserObjectId },
-        },
+        query: profileQuery,
         ...(radiusKm ? { maxDistance: radiusKm * 1000 } : {}),
       },
     },
@@ -104,10 +147,18 @@ const getAllUsers = async (currentUserId, currentUserCoords, radiusKm) => {
     },
     {
       $project: {
-        password: 0,
-        refreshToken: 0,
-        __v: 0,
-        distanceInMeters: 0,
+        name: 1,
+        profession: 1,
+        company: 1,
+        experience: 1,
+        city: 1,
+        bio: 1,
+        hobbies: 1,
+        photoUrl: 1,
+        privacyLevel: 1,
+        isVerified: 1,
+        createdAt: 1,
+        distanceInKm: 1,
       },
     },
   ];
@@ -165,9 +216,48 @@ const updateLocation = async (userId, latitude, longitude) => {
   return user;
 };
 
+const listBlockedUsers = async (userId) => Block.find({blocker: userId})
+  .populate("blocked", "name profession city photoUrl")
+  .sort({createdAt: -1});
+
+const blockUser = async (blockerId, blockedId) => {
+  if (!mongoose.isValidObjectId(blockedId) || blockerId.toString() === blockedId.toString()) {
+    const error = new Error("Invalid profile to block");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!(await User.exists({_id: blockedId, Status: "active"}))) {
+    const error = new Error("Profile not found");
+    error.statusCode = 404;
+    throw error;
+  }
+  return Block.findOneAndUpdate(
+    {blocker: blockerId, blocked: blockedId},
+    {$setOnInsert: {blocker: blockerId, blocked: blockedId}},
+    {upsert: true, new: true, setDefaultsOnInsert: true}
+  );
+};
+
+const unblockUser = async (blockerId, blockedId) => {
+  await Block.findOneAndDelete({blocker: blockerId, blocked: blockedId});
+  return {message: "Profile unblocked"};
+};
+
 const getUserDetails = async (userId, currentUserId) => {
+  const blocked = await Block.exists({
+    $or: [
+      { blocker: currentUserId, blocked: userId },
+      { blocker: userId, blocked: currentUserId },
+    ],
+  });
+  if (blocked) {
+    const error = new Error("Profile not found");
+    error.statusCode = 404;
+    throw error;
+  }
+
   const user = await User.findById(userId).select("-password -refreshToken -__v");
-  if (!user) {
+  if (!user || user.Status !== "active" || user.privacyLevel === "hidden") {
     const error = new Error("User not found");
     error.statusCode = 404;
     throw error;
@@ -228,7 +318,6 @@ const getUserDetails = async (userId, currentUserId) => {
   return {
     _id: user._id,
     name: user.name,
-    email: user.email,
     profession: user.profession,
     company: user.company,
     experience: user.experience,
@@ -236,7 +325,7 @@ const getUserDetails = async (userId, currentUserId) => {
     bio: user.bio,
     photoUrl: user.photoUrl,
     hobbies: user.hobbies || [],
-    privacyLevel: user.privacyLevel,
+    privacyLevel: user.privacyLevel || "approximate",
     isVerified: user.isVerified,
     createdAt: user.createdAt,
     stats: {
@@ -262,5 +351,8 @@ module.exports = {
   getAllUsers,
   getUserById,
   updateLocation,
+  listBlockedUsers,
+  blockUser,
+  unblockUser,
   getUserDetails,
 };

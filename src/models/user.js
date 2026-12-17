@@ -18,7 +18,6 @@ const userSchema = new mongoose.Schema(
 
     password: {
       type: String,
-      required: true,
       select: false,
     },
 
@@ -82,8 +81,8 @@ const userSchema = new mongoose.Schema(
 
     privacyLevel: {
       type: String,
-      enum: ["private", "public"],
-      default: "private",
+      enum: ["exact", "approximate", "hidden"],
+      default: "approximate",
     },
 
     isVerified: {
@@ -97,10 +96,17 @@ const userSchema = new mongoose.Schema(
       default: "active",
     },
 
-    refreshToken: {
+    refreshTokenHash: {
       type: String,
+      select: false,
       default: "",
     },
+
+    refreshTokenExpiresAt: { type: Date, default: null, select: false },
+
+    sessionVersion: { type: Number, default: 0, select: false },
+
+    fcmTokens: { type: [String], default: [], select: false },
   },
   {
     timestamps: true,
@@ -108,5 +114,6 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ location: "2dsphere" });
+userSchema.index({ refreshTokenHash: 1 }, { sparse: true });
 
 module.exports = mongoose.model("User", userSchema);
