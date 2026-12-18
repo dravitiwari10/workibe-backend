@@ -23,6 +23,17 @@ const requireJwtSecret = () => {
   return process.env.JWT_SECRET;
 };
 
+// Older account records may still contain the former `private` value.
+// Normalize it before saving so legacy accounts can finish OTP verification.
+const normalizePrivacyLevel = (user) => {
+  const allowed = User.schema.path("privacyLevel").enumValues;
+  if (user.privacyLevel === "private") {
+    user.privacyLevel = "hidden";
+  } else if (!allowed.includes(user.privacyLevel)) {
+    user.privacyLevel = "approximate";
+  }
+};
+
 const createSession = async (user) => {
   const secret = requireJwtSecret();
   const sessionUser = await User.findById(user._id).select("+sessionVersion");
@@ -32,6 +43,7 @@ const createSession = async (user) => {
     throw error;
   }
   sessionUser.sessionVersion = (sessionUser.sessionVersion || 0) + 1;
+  normalizePrivacyLevel(sessionUser);
   const accessToken = jwt.sign(
     { id: sessionUser._id.toString(), sessionVersion: sessionUser.sessionVersion, type: "access" },
     secret,
@@ -84,6 +96,7 @@ const register = async (details) => {
   const user = existing
     ? Object.assign(existing, userData)
     : new User({ email, ...userData });
+  normalizePrivacyLevel(user);
   await user.save();
   await otpService.sendOtp(email, "verify_email");
   return { user: publicUser(user), email, isVerified: false };
