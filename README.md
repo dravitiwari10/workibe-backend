@@ -83,9 +83,15 @@ OTP_TTL_MINUTES=10
 OTP_RESEND_SECONDS=60
 OTP_MAX_ATTEMPTS=5
 
-EMAIL=
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=Workibe <no-reply@example.com>
 
-EMAIL_PASSWORD=
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
 
 FIREBASE_PROJECT_ID=
 
@@ -94,9 +100,13 @@ FIREBASE_CLIENT_EMAIL=
 FIREBASE_PRIVATE_KEY=
 
 MODERATOR_EMAILS=moderator@example.com
+ALLOWED_ORIGINS=https://app.example.com
+TRUST_PROXY=1
 ```
 
 Set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` to enable Firebase Cloud Messaging. Keep all secrets in the deployment environment; never commit a populated `.env` file. For local OTP tests, the fixed test code is disabled by default and must only be enabled outside production with `DEV_FIXED_OTP=true`.
+
+`ALLOWED_ORIGINS` is a comma-separated allowlist for browser clients; native mobile requests without an `Origin` header are allowed. Set `TRUST_PROXY` to the number of trusted reverse-proxy hops used by your hosting provider. Rate limits use an in-memory store and are per process; configure a shared rate-limit store before running multiple backend instances.
 
 ---
 
@@ -130,6 +140,7 @@ http://localhost:5000/api
 - Short-lived access JWTs and rotating, hashed refresh tokens
 - Privacy-aware discovery, blocking, and reporting with moderator review endpoints
 - Activity join requests, host decisions, editing, and cancellation
+- Scheduled 24-hour and 1-hour activity reminders with duplicate suppression
 - Direct messages restricted to accepted, unblocked connections
 - In-app notifications with optional Firebase Cloud Messaging delivery
 - JWT Authentication

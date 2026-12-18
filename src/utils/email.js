@@ -23,12 +23,21 @@ const OTP_COPY = {
     heading: "Reset your password",
     body: "Use the code below to reset your password.",
   },
+  login: {
+    subject: "Your Workibe sign-in code",
+    heading: "Sign in to Workibe",
+    body: "Use the code below to sign in to your Workibe account.",
+  },
 };
+
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+}[char]));
 
 // purpose: "verify_email" | "reset_password"
 const sendOtpEmail = async (email, code, purpose = "verify_email", name = "") => {
   const copy = OTP_COPY[purpose] || OTP_COPY.verify_email;
-  const greeting = name ? `Hi ${name},` : "Hi,";
+  const greeting = name ? `Hi ${escapeHtml(name)},` : "Hi,";
 
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto;">

@@ -96,16 +96,31 @@ const verifyOtp = async (email, code, purpose = "verify_email") => {
   }
 
   if (!sameDigest(record.otpHash, digest(normalizedCode))) {
-    record.attempts += 1;
-    if (record.attempts >= OTP_MAX_ATTEMPTS) record.status = "locked";
-    await record.save();
-    const error = new Error(record.status === "locked" ? "Too many attempts. Request a new code" : "Invalid or expired OTP");
-    error.statusCode = record.status === "locked" ? 429 : 400;
+    const updated = await Otp.findOneAndUpdate(
+      {_id: record._id, status: "pending", expiresAt: {$gt: new Date()}, attempts: {$lt: OTP_MAX_ATTEMPTS}},
+      {$inc: {attempts: 1}},
+      {new: true}
+    );
+    if (updated?.attempts >= OTP_MAX_ATTEMPTS) {
+      await Otp.updateOne({_id: record._id, status: "pending"}, {$set: {status: "locked"}});
+    }
+    const latest = await Otp.findById(record._id).select("status").lean();
+    const locked = latest?.status === "locked";
+    const error = new Error(locked ? "Too many attempts. Request a new code" : "Invalid or expired OTP");
+    error.statusCode = locked ? 429 : 400;
     throw error;
   }
 
-  record.status = "verified";
-  await record.save();
+  const consumed = await Otp.findOneAndUpdate(
+    {_id: record._id, status: "pending", expiresAt: {$gt: new Date()}, attempts: {$lt: OTP_MAX_ATTEMPTS}},
+    {$set: {status: "verified"}},
+    {new: true}
+  );
+  if (!consumed) {
+    const error = new Error("Invalid or expired OTP");
+    error.statusCode = 400;
+    throw error;
+  }
 
   const user = purpose === "verify_email"
     ? await User.findOneAndUpdate({ email: normalizedEmail }, { isVerified: true }, { new: true })

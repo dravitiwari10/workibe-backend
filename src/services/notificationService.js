@@ -4,26 +4,39 @@ const firebaseAdmin = require("../config/firebaseAdmin");
 
 const createNotification = async ({userId, type, title, body, data = {}}) => {
   const notification = await Notification.create({user: userId, type, title, body, data});
-  if (firebaseAdmin.apps.length) {
+  await sendPush(userId, title, body, data);
+  return notification;
+};
+
+const createUniqueNotification = async ({userId, type, title, body, data = {}, dedupeKey}) => {
+  try {
+    const notification = await Notification.create({user: userId, type, title, body, data, dedupeKey});
+    await sendPush(userId, title, body, data);
+    return notification;
+  } catch (error) {
+    if (error.code === 11000) return null;
+    throw error;
+  }
+};
+
+const sendPush = async (userId, title, body, data) => {
+  if (!firebaseAdmin.apps.length) return;
+  try {
     const user = await User.findById(userId).select("+fcmTokens");
     const tokens = user?.fcmTokens || [];
-    if (tokens.length) {
-      try {
-        const result = await firebaseAdmin.messaging().sendEachForMulticast({
-          tokens,
-          notification: {title, body},
-          data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value)])),
-        });
-        const invalid = result.responses.flatMap((response, index) =>
-          !response.success && ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(response.error?.code) ? [tokens[index]] : []
-        );
-        if (invalid.length) await User.findByIdAndUpdate(userId, {$pull: {fcmTokens: {$in: invalid}}});
-      } catch (error) {
-        console.warn("Push notification delivery failed:", error.code || "delivery_error");
-      }
-    }
+    if (!tokens.length) return;
+    const result = await firebaseAdmin.messaging().sendEachForMulticast({
+      tokens,
+      notification: {title, body},
+      data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value)])),
+    });
+    const invalid = result.responses.flatMap((response, index) =>
+      !response.success && ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(response.error?.code) ? [tokens[index]] : []
+    );
+    if (invalid.length) await User.findByIdAndUpdate(userId, {$pull: {fcmTokens: {$in: invalid}}});
+  } catch (error) {
+    console.warn("Push notification delivery failed:", error.code || "delivery_error");
   }
-  return notification;
 };
 
 const listNotifications = (userId) => Notification.find({user: userId})
@@ -65,4 +78,4 @@ const removeDeviceToken = async (userId, token) => {
   return {message: "Device removed"};
 };
 
-module.exports = {createNotification, listNotifications, markRead, markAllRead, registerDeviceToken, removeDeviceToken};
+module.exports = {createNotification, createUniqueNotification, listNotifications, markRead, markAllRead, registerDeviceToken, removeDeviceToken};

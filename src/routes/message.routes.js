@@ -1,9 +1,11 @@
 const {Router} = require("express");
 const {protect} = require("../middleware/authMiddleware");
+const {rateLimit} = require("express-rate-limit");
 const controller = require("../controllers/message.controller");
 const router = Router();
 router.use(protect);
+const sendMessageLimiter = rateLimit({windowMs: 60 * 1000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false});
 router.get("/:connectionId", controller.list);
-router.post("/:connectionId", controller.send);
+router.post("/:connectionId", sendMessageLimiter, controller.send);
 router.post("/:connectionId/read", controller.markRead);
 module.exports = router;

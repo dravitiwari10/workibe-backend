@@ -96,7 +96,7 @@ const refresh = async (req, res) => {
 // POST /auth/logout  (requires auth)
 const logout = async (req, res) => {
   try {
-    const result = await authService.logout(req.user.id);
+    const result = await authService.logout(req.user.id, req.body?.deviceToken);
     res.status(200).json(result);
   } catch (err) {
     res.status(err.statusCode || 500).json({ message: err.message || "Something went wrong" });

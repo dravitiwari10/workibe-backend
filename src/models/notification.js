@@ -6,9 +6,11 @@ const notificationSchema = new mongoose.Schema({
   title: {type: String, required: true, maxlength: 120},
   body: {type: String, required: true, maxlength: 500},
   data: {type: mongoose.Schema.Types.Mixed, default: {}},
+  dedupeKey: {type: String, default: undefined},
   readAt: {type: Date, default: null},
 }, {timestamps: true});
 
 notificationSchema.index({user: 1, createdAt: -1});
+notificationSchema.index({dedupeKey: 1}, {unique: true, sparse: true});
 
 module.exports = mongoose.model("Notification", notificationSchema);

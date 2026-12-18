@@ -136,10 +136,11 @@ const refreshSession = async (refreshToken) => {
   return createSession(user);
 };
 
-const logout = async (userId) => {
+const logout = async (userId, deviceToken) => {
   await User.findByIdAndUpdate(userId, {
     $unset: { refreshTokenHash: 1, refreshTokenExpiresAt: 1 },
     $inc: { sessionVersion: 1 },
+    ...(typeof deviceToken === "string" && deviceToken.length < 4096 ? {$pull: {fcmTokens: deviceToken}} : {}),
   });
   return { message: "Logged out" };
 };

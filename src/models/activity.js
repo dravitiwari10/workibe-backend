@@ -72,5 +72,6 @@ const activitySchema = new mongoose.Schema(
 
 activitySchema.index({ location: "2dsphere" });
 activitySchema.index({ category: 1, scheduledAt: 1 });
+activitySchema.index({ status: 1, scheduledAt: 1 });
 
 module.exports = mongoose.model("Activity", activitySchema);

@@ -2,22 +2,25 @@ const express = require("express");
 const router = express.Router();
 const { register, verifyRegistration, resendVerification, login, verifyLogin, refresh, forgotPassword, resetPassword,logout,changePassword } = require("../controllers/auth.controller");
 const { protect } = require("../middleware/authMiddleware");
+const {rateLimit} = require("express-rate-limit");
+const authRequestLimiter = rateLimit({windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: "draft-8", legacyHeaders: false, message: {success: false, message: "Too many attempts. Please try again later."}});
+const otpVerificationLimiter = rateLimit({windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: "draft-8", legacyHeaders: false, message: {success: false, message: "Too many attempts. Please try again later."}});
 
 /**
 @route   POST /auth/register
 @desc    Register a new user and send an email verification OTP
 @access  Public
 */
-router.post("/register", register);
+router.post("/register", authRequestLimiter, register);
 
 /**
  @route   POST /auth/verify-email
  @desc    Verify a user's email using the OTP sent at registration
  @access  Public
  @body    { email, otp }*/ 
-router.post("/verify-email", verifyRegistration);
+router.post("/verify-email", otpVerificationLimiter, verifyRegistration);
 
-router.post("/resend-verification", resendVerification);
+router.post("/resend-verification", authRequestLimiter, resendVerification);
 
 /**
 @route   POST /auth/login
@@ -25,10 +28,10 @@ router.post("/resend-verification", resendVerification);
 @access  Public
 @body    { email }
  */
-router.post("/login", login);
+router.post("/login", authRequestLimiter, login);
 
 /** @route POST /auth/verify-login-otp @body { email, otp } */
-router.post("/verify-login-otp", verifyLogin);
+router.post("/verify-login-otp", otpVerificationLimiter, verifyLogin);
 
 /** @route POST /auth/refresh @body { refreshToken } */
 router.post("/refresh", refresh);
@@ -39,14 +42,14 @@ router.post("/refresh", refresh);
 @access  Public
 @body    { email }
  */
-router.post("/forgot-password", forgotPassword);
+router.post("/forgot-password", authRequestLimiter, forgotPassword);
 
 /**
 @route   POST /auth/reset-password
 @desc    Verify the reset OTP and set a new password
 @access  Public
 @body    { email, otp, newPassword } */
-router.post("/reset-password", resetPassword);
+router.post("/reset-password", otpVerificationLimiter, resetPassword);
 
 /**
 @route   POST /auth/logout

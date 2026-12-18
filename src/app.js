@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const {rateLimit} = require("express-rate-limit");
 const helmet = require("helmet");
 const morgan = require("morgan");
 const userRouter = require("./routes/user.routes");
@@ -17,12 +18,18 @@ const routes = require("./routes");
 
 const app = express();
 
-app.use(cors());
+const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean));
+app.use(cors({origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin))}));
+if (process.env.TRUST_PROXY) {
+  const trustProxy = process.env.TRUST_PROXY;
+  app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
 app.use(helmet());
-app.use(morgan("dev"));
+app.use(morgan(process.env.NODE_ENV === "production" ? ":method :status :response-time ms" : "dev"));
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({limit: "1mb"}));
+app.use(express.urlencoded({ extended: true, limit: "1mb", parameterLimit: 100 }));
+
 
 app.use("/api", routes);
 app.use("/api/user", userRouter);
@@ -38,10 +45,13 @@ app.use("/api/messages", messageRouter);
 const uploadRouter = require("./routes/upload.routes");
 app.use("/api/uploads", uploadRouter);
 app.use((err, req, res, next) => {
-  console.error("Unhandled error:", err); // full error in your terminal
-  res.status(err.statusCode || 500).json({
+  if (res.headersSent) return next(err);
+  const isMulterLimit = err.code?.startsWith("LIMIT_");
+  const status = err.statusCode || (err.code === "LIMIT_FILE_SIZE" ? 413 : isMulterLimit ? 400 : err.message?.startsWith("Only JPEG") ? 415 : 500);
+  if (status >= 500) console.error("Unhandled error:", err.message);
+  res.status(status).json({
     success: false,
-    message: err.message || "Something went wrong",
+    message: status >= 500 ? "Something went wrong" : err.message || "Invalid request",
   });
 });
 

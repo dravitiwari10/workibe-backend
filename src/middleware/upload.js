@@ -1,19 +1,13 @@
 const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: "workibe",
-    allowed_formats: ["jpg", "jpeg", "png", "webp"],
-    transformation: [{ width: 1600, height: 1600, crop: "limit" }], // caps upload size
-  },
-});
-
+const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB per file
+  storage: multer.memoryStorage(),
+  limits: {fileSize: 5 * 1024 * 1024, files: 5, fields: 20},
+  fileFilter: (_req, file, callback) => {
+    if (!allowedTypes.has(file.mimetype)) return callback(new Error("Only JPEG, PNG, and WebP images are allowed"));
+    callback(null, true);
+  },
 });
 
 module.exports = upload;
