@@ -24,6 +24,7 @@ const calculateDistanceKm = ([lng1, lat1], [lng2, lat2]) => {
  */
 const createReview = async (userId, details) => {
   const {
+    placeId,
     placeName,
     placeCategory,
     latitude,
@@ -35,8 +36,8 @@ const createReview = async (userId, details) => {
     photos,
   } = details;
 
-  if (!placeName || !rating) {
-    const error = new Error("placeName and rating are required");
+  if ((!placeId && !placeName) || !rating) {
+    const error = new Error("A place and rating are required");
     error.statusCode = 400;
     throw error;
   }
@@ -46,13 +47,23 @@ const createReview = async (userId, details) => {
     throw error;
   }
 
-  const place = await placeService.findOrCreatePlace(userId, {
-    name: placeName,
-    category: placeCategory,
-    latitude,
-    longitude,
-    address,
-  });
+  let place;
+  if (placeId) {
+    place = await Place.findById(placeId);
+    if (!place) {
+      const error = new Error("Place not found");
+      error.statusCode = 404;
+      throw error;
+    }
+  } else {
+    place = await placeService.findOrCreatePlace(userId, {
+      name: placeName,
+      category: placeCategory,
+      latitude,
+      longitude,
+      address,
+    });
+  }
 
   const review = await Review.create({
     place: place._id,
@@ -144,7 +155,9 @@ const getFeed = async ({ userId, userCoords, radiusKm, category }) => {
       place: {
         id: r.place?._id,
         name: r.place?.name,
+        category: r.place?.category || "other",
         address: r.place?.location?.address || "",
+        coordinates: r.place?.location?.coordinates || [0, 0],
         tags: r.place?.tags || [],
       },
       rating: r.rating,
